@@ -7,9 +7,41 @@ import { getPost } from '../../lib/public';
 let post = null, failed = false;
 try { post = await getPost(env.DB,Astro.params.id!); } catch { failed = true; }
 if (!post) Astro.response.status = failed ? 503 : 404;
+const isAdmin = Astro.locals.isAdmin;
 ---
 <Layout title={post ? `@${post.creator || 'Instagram'} — Unrot` : 'Post unavailable — Unrot'}>
   <a href="/" class="my-8 inline-flex items-center gap-2 text-sm text-stone-500"><ArrowLeft size={16} /> Back to the archive</a>
-  {post ? <article class="overflow-hidden rounded-3xl border border-stone-200"><PostView post={post} /></article> : <section class="rounded-2xl border border-dashed border-stone-300 px-6 py-16 text-center"><h1 class="font-serif text-3xl">{failed ? 'A moment, please.' : 'This discovery is unavailable.'}</h1><p class="mt-3 text-sm text-stone-500">{failed ? 'The archive could not be loaded.' : 'It may have been removed from the public collection.'}</p>{failed && <a href={Astro.url.pathname} class="button-secondary mt-6">Try again</a>}</section>}
-  <script>import { mountCarousels, mountCaptions } from '../../lib/dom'; mountCarousels(document); mountCaptions(document);</script>
+  {post ? <article id="standalone-post" data-post={isAdmin ? JSON.stringify(post) : undefined} class="overflow-hidden rounded-3xl border border-stone-200"><PostView post={post} isAdmin={isAdmin} /></article> : <section class="rounded-2xl border border-dashed border-stone-300 px-6 py-16 text-center"><h1 class="font-serif text-3xl">{failed ? 'A moment, please.' : 'This discovery is unavailable.'}</h1><p class="mt-3 text-sm text-stone-500">{failed ? 'The archive could not be loaded.' : 'It may have been removed from the public collection.'}</p>{failed && <a href={Astro.url.pathname} class="button-secondary mt-6">Try again</a>}</section>}
+  <script>
+    import { mountCarousels, mountCaptions, postView } from '../../lib/dom';
+    import { isAdmin, openInlineDelete, openInlineEditor } from '../../lib/admin-client';
+    import type { Post } from '../../lib/types';
+
+    mountCarousels(document);
+    mountCaptions(document);
+
+    const container = document.querySelector<HTMLElement>('#standalone-post');
+    if (container && isAdmin() && container.dataset.post) {
+      let current = JSON.parse(container.dataset.post) as Post;
+      const bind = () => {
+        const detail = container.querySelector<HTMLElement>('.post-detail');
+        if (!detail) return;
+        const onEdit = (target: HTMLElement) => {
+          void openInlineEditor(target, current, {
+            onSaved: (updated, notesHtml) => {
+              current = updated;
+              container.replaceChildren(postView(updated, notesHtml, undefined, undefined, { onEdit, onDelete }));
+            },
+            onCancel: () => {},
+          });
+        };
+        const onDelete = (target: HTMLElement) => {
+          openInlineDelete(target, current, () => { location.href = '/'; });
+        };
+        container.querySelector<HTMLButtonElement>('[data-admin-edit]')?.addEventListener('click', () => onEdit(detail));
+        container.querySelector<HTMLButtonElement>('[data-admin-delete]')?.addEventListener('click', () => onDelete(detail));
+      };
+      bind();
+    }
+  </script>
 </Layout>

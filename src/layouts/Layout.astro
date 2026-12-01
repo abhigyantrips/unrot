@@ -1,8 +1,10 @@
 ---
 import '../styles/global.css';
-import { ArrowUpRight, Sprout } from 'lucide-astro';
+import { ArrowUpRight, Sprout, X, ChevronRight } from 'lucide-astro';
+import { COLORS } from '../lib/types';
 interface Props { title?: string; description?: string; archive?: boolean }
-const { title = 'Unrot — worth keeping.',description = 'A small archive of things worth returning to. Saved, considered, and kept.', archive = false } = Astro.props;
+const { title = "abhigyan's unrot archive",description = 'A small archive of things worth returning to. Saved, considered, and kept.', archive = false } = Astro.props;
+const isAdmin = Astro.locals.isAdmin;
 ---
 <!doctype html>
 <html lang="en">
@@ -15,7 +17,7 @@ const { title = 'Unrot — worth keeping.',description = 'A small archive of thi
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <link rel="canonical" href={new URL(Astro.url.pathname,Astro.site)} />
   </head>
-  <body>
+  <body data-admin={isAdmin ? 'true' : undefined}>
     <a href="#main" class="sr-only focus:not-sr-only focus:absolute focus:z-50 focus:bg-white focus:p-4">Skip to content</a>
     <div class:list={[archive ? 'w-full px-4 sm:px-6' : 'mx-auto max-w-7xl px-5 sm:px-8 lg:px-12']}>
       {!archive && <header class="flex items-center justify-between border-b border-stone-200 py-6 sm:py-8">
@@ -25,8 +27,49 @@ const { title = 'Unrot — worth keeping.',description = 'A small archive of thi
       <main id="main"><slot /></main>
       <footer class="archive-footer mt-16 pb-8 text-center text-xs text-stone-500">
         <p>good things are rare, not infinite. thank you for scrolling.</p>
+        {isAdmin && (
+          <p class="mt-3 flex items-center justify-center gap-3 text-stone-400">
+            <button id="admin-manage-tags" type="button" class="underline underline-offset-4 hover:text-stone-700">Manage tags</button>
+            <span aria-hidden="true">·</span>
+            <button id="admin-sign-out" type="button" class="underline underline-offset-4 hover:text-stone-700">Sign out</button>
+          </p>
+        )}
       </footer>
     </div>
+    {isAdmin && (
+      <dialog id="admin-tags-dialog" class="max-w-xl p-6" aria-labelledby="admin-tags-title">
+        <div class="mb-5 flex items-center justify-between">
+          <h2 id="admin-tags-title" class="font-serif text-2xl">Manage tags</h2>
+          <button id="admin-tags-close" type="button" class="rounded-full p-2" aria-label="Close tags"><X size={20} /></button>
+        </div>
+        <p id="admin-tags-notice" role="alert" class="mb-4 rounded-xl bg-rose-50 px-4 py-3 text-xs text-rose-800" hidden></p>
+        <form id="admin-tag-form" class="space-y-3">
+          <input type="hidden" id="admin-tag-id" />
+          <div class="grid gap-3 sm:grid-cols-2">
+            <label class="text-xs text-stone-600">Name<input id="admin-tag-name" required maxlength="60" class="mt-1 w-full text-sm" placeholder="Tag name" /></label>
+            <label class="text-xs text-stone-600">Color<select id="admin-tag-color" class="mt-1 w-full text-sm">{COLORS.map(color => <option value={color}>{color}</option>)}</select></label>
+          </div>
+          <div class="flex gap-2">
+            <button class="button py-2 text-xs" type="submit">Save tag</button>
+            <button id="admin-tag-reset" class="button-secondary py-2 text-xs" type="button">Reset</button>
+          </div>
+        </form>
+        <div id="admin-tags-list" class="my-5 flex flex-wrap gap-2"></div>
+        <form id="admin-merge-form" class="space-y-3 border-t border-stone-200 pt-4">
+          <h3 class="text-xs font-medium uppercase tracking-widest text-stone-500">Merge tags</h3>
+          <div class="flex items-center gap-2">
+            <label class="flex-1 text-xs">From<select id="admin-merge-from" class="mt-1 w-full text-sm"></select></label>
+            <ChevronRight class="mt-4 shrink-0 text-stone-400" size={16} />
+            <label class="flex-1 text-xs">Into<select id="admin-merge-into" class="mt-1 w-full text-sm"></select></label>
+          </div>
+          <button class="button-secondary py-2 text-xs" type="submit">Merge into target</button>
+        </form>
+      </dialog>
+      <script>
+        import { mountAdminFooter } from '../lib/admin-client';
+        mountAdminFooter();
+      </script>
+    )}
   </body>
 </html>
 

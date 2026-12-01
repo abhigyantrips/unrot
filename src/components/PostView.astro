@@ -1,9 +1,9 @@
 ---
-import { UserRound, Image, Link, ChevronLeft, ChevronRight } from 'lucide-astro';
+import { UserRound, Image, Link, ChevronLeft, ChevronRight, Pencil, Trash2 } from 'lucide-astro';
 import { mediaUrl, tagClass, type Post } from '../lib/types';
 import { markdown } from '../lib/markdown';
-interface Props { post: Post }
-const { post } = Astro.props;
+interface Props { post: Post; isAdmin?: boolean }
+const { post, isAdmin = Astro.locals.isAdmin } = Astro.props;
 ---
 <div class="grid md:grid-cols-5" data-carousel>
   <section class="relative overflow-hidden bg-stone-950 md:col-span-3" aria-label="Archived media">
@@ -25,6 +25,12 @@ const { post } = Astro.props;
         {post.creator && <a href={`https://www.instagram.com/${encodeURIComponent(post.creator)}/`} target="_blank" rel="noopener noreferrer" class="post-icon" aria-label="View author profile" title="View author profile"><UserRound size={18} /></a>}
         <a href={post.source_url} target="_blank" rel="noopener noreferrer" class="post-icon" aria-label="View original post" title="View original post"><Image size={18} /></a>
         <a href={`/posts/${post.id}`} class="post-icon" aria-label="Post permalink" title="Post permalink"><Link size={18} /></a>
+        {isAdmin && (
+          <>
+            <button type="button" data-admin-edit class="post-icon" aria-label="Edit post" title="Edit post"><Pencil size={16} /></button>
+            <button type="button" data-admin-delete class="post-icon hover:border-rose-300 hover:bg-rose-50 hover:text-rose-700" aria-label="Delete post" title="Delete post"><Trash2 size={16} /></button>
+          </>
+        )}
       </div>
       {post.source_date && <time datetime={post.source_date} class="col-span-2 block text-xs text-stone-500">{new Date(post.source_date).toLocaleDateString('en',{ dateStyle: 'long',timeZone: 'UTC' })}</time>}
     </div>

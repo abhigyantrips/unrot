@@ -61,7 +61,7 @@ try {
 	</header>
 	<div
 		id="archive-grid"
-		class="mt-6 grid grid-cols-1 gap-4 sm:auto-rows-64 sm:grid-cols-3 lg:grid-cols-4"
+		class="archive-grid mt-6"
 		data-cursor={cursor ?? ''}
 	>
 		{
@@ -114,15 +114,14 @@ try {
 		>
 	</section>
 	<div
-		class="mt-8 flex flex-col items-center gap-3"
+		class="relative flex flex-col items-center gap-3"
 		id="continuation"
 	>
 		<p
 			id="load-status"
 			class="text-xs text-stone-500"
 			aria-live="polite"
-		>
-		</p>
+		></p>
 		<button
 			id="load-more"
 			class="button-secondary"
@@ -131,13 +130,16 @@ try {
 		>
 		<div
 			id="sentinel"
-			class="h-1 w-full"
+			class="absolute top-0 h-px w-full"
 			aria-hidden="true"
 		>
 		</div>
 	</div>
 	<button
 		id="refine"
+		aria-haspopup="dialog"
+		aria-controls="refine-dialog"
+		aria-expanded="false"
 		class="button fixed bottom-6 right-5 z-20 shadow-lg sm:bottom-8 sm:right-8"
 		><SlidersHorizontal size={17} />Refine<span
 			id="filter-count"
@@ -148,22 +150,21 @@ try {
 	>
 	<dialog
 		id="refine-dialog"
-		class="max-w-md p-6 sm:p-8"
+		class="max-w-md p-6"
 		aria-labelledby="refine-title"
 	>
-		<div class="mb-2 flex items-center justify-between">
+		<div class="mb-5 flex items-center justify-between gap-4">
 			<h2
 				id="refine-title"
-				class="font-serif text-3xl"
+				class="text-base font-medium"
 			>
-				Find your thread.
+				wanna filter reels?
 			</h2><button
 				id="refine-close"
-				class="rounded-full p-2 hover:bg-stone-200"
+				class="filter-ghost p-2"
 				aria-label="Close filters"
 				><X size={20} /></button>
 		</div>
-		<p class="mb-6 text-sm text-stone-500">A few tags to narrow the collection.</p>
 		<form
 			id="filter-form"
 			method="get"
@@ -201,11 +202,11 @@ try {
 			</fieldset>
 			<fieldset class="mt-7">
 				<legend class="mb-3 text-xs font-medium uppercase tracking-widest text-stone-500"
-					>Match selected tags</legend
-				><div class="flex gap-2">
+					>how to match?</legend
+				><div class="flex w-full divide-x divide-stone-300 overflow-hidden rounded-full border border-stone-300">
 					{
 						['any', 'all'].map((value) => (
-							<label class="cursor-pointer">
+							<label class="min-w-0 flex-1 cursor-pointer">
 								<>
 									<input
 										type="radio"
@@ -214,7 +215,7 @@ try {
 										checked={mode === value}
 										class="peer sr-only"
 									/>
-									<span class="inline-flex rounded-full border border-stone-300 px-5 py-2 text-sm capitalize peer-checked:border-stone-800 peer-checked:bg-stone-800 peer-checked:text-white peer-focus-visible:outline-2 peer-focus-visible:outline-stone-700">
+									<span class="flex w-full justify-center px-5 py-2 text-sm capitalize transition hover:bg-stone-200 peer-checked:bg-stone-800 peer-checked:text-white peer-focus-visible:outline-2 peer-focus-visible:-outline-offset-4 peer-focus-visible:outline-amber-700">
 										{value}
 									</span>
 								</>
@@ -223,16 +224,17 @@ try {
 					}
 				</div><p class="mt-2 text-xs text-stone-500">Any finds one or more. All finds every selected tag.</p>
 			</fieldset>
-			<div class="mt-8 flex items-center justify-between">
+			<div class="mt-6 flex shrink-0 items-center justify-between gap-3">
 				<button
 					id="clear-filters"
 					type="button"
-					class="text-sm text-stone-500 underline underline-offset-4"
+					class="filter-ghost px-3 py-2 text-sm"
 					>Clear filters</button
 				><button
+					id="refine-apply"
 					class="button"
 					type="submit"
-					>Show discoveries</button>
+					><SlidersHorizontal size={17} />Refine<span id="apply-filter-count" hidden={!selected.length} class="rounded-full bg-stone-600 px-2 py-0.5 text-xs">{selected.length}</span></button>
 			</div>
 		</form>
 	</dialog>
@@ -321,9 +323,15 @@ try {
 			color 160ms ease;
 	}
 	.header-toggle[aria-expanded='false'] {
+		border-color: transparent;
+		background: transparent;
+		font-family: var(--font-serif);
+		font-size: clamp(2rem, 4vw, 2.75rem);
 		font-weight: 700;
+		line-height: 1;
+		letter-spacing: -0.05em;
 	}
-	.header-toggle:hover {
+	.header-toggle[aria-expanded='true']:hover {
 		border-color: var(--color-stone-600);
 		background: var(--color-stone-100);
 		color: var(--color-stone-800);

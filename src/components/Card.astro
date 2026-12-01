@@ -1,13 +1,13 @@
 ---
 import { Layers, Play, Image } from 'lucide-astro';
 import { mediaUrl, type Post } from '../lib/types';
+import { previewRatio } from '../lib/feed-layout';
 interface Props { post: Post; index?: number }
 const { post,index = 0 } = Astro.props;
 const asset = post.assets[0];
-const orientation = asset && asset.width > asset.height ? 'sm:col-span-2' : asset && asset.height > asset.width * 1.2 ? 'sm:row-span-2' : '';
 ---
-<a href={`/posts/${post.id}`} data-post-id={post.id} class:list={['group relative flex flex-col overflow-hidden rounded-2xl border border-stone-200 bg-stone-100 transition hover:border-stone-400',orientation]}>
-  <div class="relative min-h-64 flex-1 overflow-hidden sm:min-h-0">
+<a href={`/posts/${post.id}`} data-post-id={post.id} style={{ aspectRatio: previewRatio(asset) }} class="feed-card group relative flex flex-col overflow-hidden rounded-2xl border border-stone-200 bg-stone-100 transition hover:border-stone-400">
+  <div class="relative min-h-0 flex-1 overflow-hidden">
     {asset && <img src={mediaUrl(asset.preview_key)} alt={`Saved post by ${post.creator ? '@' + post.creator : 'an Instagram creator'}`} loading={index < 4 ? 'eager' : 'lazy'} decoding="async" width={asset.width} height={asset.height} class="absolute inset-0 h-full w-full object-cover transition duration-300 group-hover:scale-105" />}
     <div class="feed-overlay">
       <span class="feed-author">{post.creator ? `@${post.creator}` : 'Instagram'}</span>

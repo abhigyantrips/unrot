@@ -1,4 +1,5 @@
 import { mediaUrl, tagClass, type Post, type Tag } from './types';
+import { previewRatio } from './feed-layout';
 export function element<K extends keyof HTMLElementTagNameMap>(tag: K, className = '', text?: string) {
   const node = document.createElement(tag); node.className = className;
   if (text !== undefined) node.textContent = text;
@@ -13,20 +14,20 @@ export function tagsView(tags: Tag[], links = false) {
   }
   return row;
 }
-function feedIcon(kind: 'video' | 'image' | 'layers' | 'user' | 'link' | 'close', size = 14) {
+function feedIcon(kind: 'video' | 'image' | 'layers' | 'user' | 'link' | 'close' | 'pencil' | 'trash', size = 14) {
   const ns = 'http://www.w3.org/2000/svg';
   const svg = document.createElementNS(ns,'svg');
   for (const [key,value] of Object.entries({ width: String(size),height: String(size),viewBox: '0 0 24 24',fill: 'none',stroke: 'currentColor','stroke-width': '2','stroke-linecap': 'round','stroke-linejoin': 'round','aria-hidden': 'true' })) svg.setAttribute(key,value);
-  const paths = kind === 'user' ? ['M20 21v-2a7 7 0 0 0-14 0v2','M16 7a4 4 0 1 1-8 0 4 4 0 0 1 8 0Z'] : kind === 'link' ? ['M10 13a5 5 0 0 0 7 .5l3-3a5 5 0 0 0-7-7l-2 2','M14 11a5 5 0 0 0-7-.5l-3 3a5 5 0 0 0 7 7l2-2'] : kind === 'close' ? ['m6 6 12 12','M18 6 6 18'] : kind === 'video' ? ['m6 3 14 9-14 9V3Z'] : kind === 'image' ? ['M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Z','m21 15-5-5L5 21','M9 8h.01'] : ['m12 3 10 5-10 5L2 8l10-5Z','m2 12 10 5 10-5','m2 16 10 5 10-5'];
+  const paths = kind === 'user' ? ['M20 21v-2a7 7 0 0 0-14 0v2','M16 7a4 4 0 1 1-8 0 4 4 0 0 1 8 0Z'] : kind === 'link' ? ['M10 13a5 5 0 0 0 7 .5l3-3a5 5 0 0 0-7-7l-2 2','M14 11a5 5 0 0 0-7-.5l-3 3a5 5 0 0 0 7 7l2-2'] : kind === 'close' ? ['m6 6 12 12','M18 6 6 18'] : kind === 'pencil' ? ['M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z','m15 5 4 4'] : kind === 'trash' ? ['M3 6h18','M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6','M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2'] : kind === 'video' ? ['m6 3 14 9-14 9V3Z'] : kind === 'image' ? ['M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Z','m21 15-5-5L5 21','M9 8h.01'] : ['m12 3 10 5-10 5L2 8l10-5Z','m2 12 10 5 10-5','m2 16 10 5 10-5'];
   for (const d of paths) { const path = document.createElementNS(ns,'path'); path.setAttribute('d',d); svg.append(path); }
   return svg;
 }
 export function card(post: Post) {
   const a = post.assets[0];
-  const span = a && a.width > a.height ? 'sm:col-span-2' : a && a.height > a.width * 1.2 ? 'sm:row-span-2' : '';
-  const link = element('a',`group relative flex flex-col overflow-hidden rounded-2xl border border-stone-200 bg-stone-100 transition hover:border-stone-400 ${span}`);
+  const link = element('a','feed-card feed-pending group relative flex flex-col overflow-hidden rounded-2xl border border-stone-200 bg-stone-100 transition hover:border-stone-400');
+  link.style.aspectRatio = previewRatio(a);
   link.href = `/posts/${post.id}`; link.dataset.postId = post.id;
-  const visual = element('div','relative min-h-64 flex-1 overflow-hidden sm:min-h-0');
+  const visual = element('div','relative min-h-0 flex-1 overflow-hidden');
   if (a) {
     const image = element('img','absolute inset-0 h-full w-full object-cover transition duration-300 group-hover:scale-105');
     image.src = mediaUrl(a.preview_key); image.alt = `Saved post by ${post.creator ? '@' + post.creator : 'an Instagram creator'}`;
@@ -62,7 +63,11 @@ export function postLoading(preview: HTMLImageElement | null, creator: string, o
   const status = element('p','text-sm text-stone-500','Opening your discovery…'); status.setAttribute('role','status');
   detail.append(header,status); root.append(media,detail); return root;
 }
-export function postView(post: Post, notesHtml: string, urlFor = mediaUrl, onClose?: () => void) {
+export interface PostAdminActions {
+  onEdit: (detail: HTMLElement) => void;
+  onDelete: (detail: HTMLElement) => void;
+}
+export function postView(post: Post, notesHtml: string, urlFor = mediaUrl, onClose?: () => void, adminActions?: PostAdminActions) {
   const root = element('div','grid md:grid-cols-5'); root.dataset.carousel = '';
   const media = element('section','relative overflow-hidden bg-stone-950 md:col-span-3'); media.setAttribute('aria-label','Archived media');
   post.assets.forEach((a,index) => {
@@ -101,6 +106,12 @@ export function postView(post: Post, notesHtml: string, urlFor = mediaUrl, onClo
   if (post.creator) action(`https://www.instagram.com/${encodeURIComponent(post.creator)}/`,'View author profile','user',true);
   action(post.source_url,'View original post','image',true);
   action(`/posts/${post.id}`,'Post permalink','link');
+  if (adminActions) {
+    const edit = element('button','post-icon'); edit.type = 'button'; edit.dataset.adminEdit = ''; edit.setAttribute('aria-label','Edit post'); edit.title = 'Edit post';
+    edit.append(feedIcon('pencil',16)); edit.onclick = () => adminActions.onEdit(detail); actions.append(edit);
+    const del = element('button','post-icon hover:border-rose-300 hover:bg-rose-50 hover:text-rose-700'); del.type = 'button'; del.dataset.adminDelete = ''; del.setAttribute('aria-label','Delete post'); del.title = 'Delete post';
+    del.append(feedIcon('trash',16)); del.onclick = () => adminActions.onDelete(detail); actions.append(del);
+  }
   if (onClose) {
     const close = element('button','post-icon post-close'); close.type = 'button'; close.id = 'post-close'; close.setAttribute('aria-label','Close post'); close.title = 'Close post';
     close.append(feedIcon('close',18)); close.onclick = onClose; actions.append(close);

@@ -1,4 +1,9 @@
-import { localPlatform, migrate } from '../local/platform';
+import { applyMigrations, localPlatform } from './db';
+
 const platform = await localPlatform();
-try { await migrate(platform.env.DB); console.log('Local archive initialized.'); }
-finally { await platform.dispose(); }
+try {
+  await applyMigrations(platform.env.DB);
+  console.log('Local archive database initialized.');
+} finally {
+  await platform.dispose();
+}

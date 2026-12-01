@@ -1,6 +1,9 @@
 import { card,element,pauseMedia,postView,postLoading } from './dom';
 import { tagClass,type Tag,type Post } from './types';
+import { masonry } from './feed-layout';
+import { isAdmin,openInlineDelete,openInlineEditor } from './admin-client';
 const grid = document.querySelector<HTMLElement>('#archive-grid')!;
+const feed = masonry(grid);
 const more = document.querySelector<HTMLButtonElement>('#load-more')!;
 const status = document.querySelector<HTMLElement>('#load-status')!;
 const empty = document.querySelector<HTMLElement>('#archive-state')!;
@@ -31,31 +34,36 @@ function updateFilters() {
   const selected = params.getAll('tag');
   form.querySelectorAll<HTMLInputElement>('[name="tag"]').forEach(input => input.checked = selected.includes(input.value));
   form.querySelectorAll<HTMLInputElement>('[name="match"]').forEach(input => input.checked = input.value === (params.get('match') ?? 'any'));
-  const count = document.querySelector<HTMLElement>('#filter-count')!; count.hidden = !selected.length; count.textContent = String(selected.length);
+  for (const id of ['filter-count', 'apply-filter-count']) {
+    const count = document.getElementById(id)!; count.hidden = !selected.length; count.textContent = String(selected.length);
+  }
 }
 async function load(reset = false) {
   if (busy && !reset) return;
   if (!reset && !cursor) return;
-  if (reset) { feedAbort?.abort(); epoch++; cursor = null; ids.clear(); grid.replaceChildren(); }
+  if (reset) { feedAbort?.abort(); epoch++; cursor = null; ids.clear(); feed.reset(); }
   const current = epoch; busy = true; more.disabled = true; status.textContent = 'Finding your next discoveries…';
   feedAbort = new AbortController();
+  feed.loading(true);
   try {
     const params = new URL(gridUrl,location.origin).searchParams;
     if (cursor && !reset) params.set('cursor',cursor);
     const batch = await json<{ posts: Post[]; cursor: string | null }>(`/api/posts?${params}`,feedAbort.signal);
     if (current !== epoch) return;
-    for (const post of batch.posts) if (!ids.has(post.id)) { ids.add(post.id); grid.append(card(post)); }
+    feed.loading(false);
+    const additions = batch.posts.filter(post => { if (ids.has(post.id)) return false; ids.add(post.id); return true; });
+    feed.append(additions.map(post => card(post)));
     cursor = batch.cursor; more.hidden = !cursor;
     empty.hidden = ids.size > 0; retry.hidden = true;
     title.textContent = params.getAll('tag').length ? 'Nothing here just yet.' : 'A place for good discoveries.';
     message.textContent = params.getAll('tag').length ? 'Try a different combination of tags, or explore the whole collection.' : 'The first saved finds are on their way. Come back for something worth returning to.';
-    status.textContent = cursor ? '' : ids.size ? 'You’ve reached the end. Keep the good ones close.' : '';
+    status.textContent = '';
   } catch (error) {
     if ((error as Error).name === 'AbortError' || current !== epoch) return;
     status.textContent = (error as Error).message;
     if (!ids.size) { empty.hidden = false; title.textContent = 'A moment, please.'; message.textContent = (error as Error).message; retry.hidden = false; }
     else { more.hidden = false; more.textContent = 'Retry loading'; }
-  } finally { if (current === epoch) { busy = false; more.disabled = false; } }
+  } finally { if (current === epoch) { feed.loading(false); busy = false; more.disabled = false; } }
 }
 async function loadTags() {
   try {
@@ -70,6 +78,33 @@ async function loadTags() {
     updateFilters();
   } catch { document.querySelector('#filter-tags')!.replaceChildren(element('p','text-sm text-stone-500','Tags could not be loaded. Close and reopen Refine to retry.')); }
 }
+function renderDialogPost(post: Post, notesHtml: string) {
+  const adminActions = isAdmin()
+    ? {
+        onEdit: (detail: HTMLElement) => {
+          void openInlineEditor(detail, post, {
+            onSaved: (updated, html) => {
+              renderDialogPost(updated, html);
+              void loadTags();
+            },
+            onCancel: () => {},
+          });
+        },
+        onDelete: (detail: HTMLElement) => {
+          openInlineDelete(detail, post, () => {
+            ids.delete(post.id);
+            const cardEl = [...grid.querySelectorAll<HTMLElement>('[data-post-id]')].find(el => el.dataset.postId === post.id);
+            cardEl?.remove();
+            if (!ids.size) empty.hidden = false;
+            closePost();
+            void loadTags();
+          });
+        },
+      }
+    : undefined;
+  content.replaceChildren(postView(post, notesHtml, undefined, closePost, adminActions));
+  dialog.setAttribute('aria-labelledby', 'post-dialog-title');
+}
 async function showPost(id: string, push: boolean) {
   postAbort?.abort(); postAbort = new AbortController();
   if (!dialog.open) { scrollPosition = window.scrollY; document.body.style.overflow = 'hidden'; dialog.showModal(); }
@@ -80,8 +115,7 @@ async function showPost(id: string, push: boolean) {
   if (push) history.pushState({ dialog: true,id,gridUrl,scrollPosition },'',`/posts/${id}`);
   try {
     const { post,notesHtml } = await json<{ post: Post; notesHtml: string }>(`/api/posts/${encodeURIComponent(id)}`,postAbort.signal);
-    content.replaceChildren(postView(post,notesHtml,undefined,closePost));
-    dialog.setAttribute('aria-labelledby','post-dialog-title');
+    renderDialogPost(post,notesHtml);
   } catch (error) {
     if ((error as Error).name === 'AbortError') return;
     const detail = loading.querySelector('.post-detail')!;
@@ -108,7 +142,25 @@ window.addEventListener('popstate',() => {
   const path = location.pathname + location.search;
   if (path !== gridUrl) { gridUrl = path; updateFilters(); void load(true); }
 });
-document.querySelector('#refine')!.addEventListener('click',() => { refine.showModal(); void loadTags(); });
+const refineTrigger = document.querySelector<HTMLButtonElement>('#refine')!;
+const footer = document.querySelector<HTMLElement>('.archive-footer');
+if (footer) {
+  new ResizeObserver(() => {
+    refineTrigger.style.setProperty('--footer-height', `${footer.getBoundingClientRect().height}px`);
+  }).observe(footer);
+  new IntersectionObserver(entries => {
+    refineTrigger.classList.toggle('footer-visible', entries[0]!.isIntersecting);
+  }).observe(footer);
+}
+refineTrigger.addEventListener('click',() => {
+  refine.showModal(); refineTrigger.setAttribute('aria-expanded','true'); void loadTags();
+});
+refine.addEventListener('close',() => refineTrigger.setAttribute('aria-expanded','false'));
+refine.addEventListener('click',event => {
+  if (event.target !== refine) return;
+  const bounds = refine.getBoundingClientRect();
+  if (event.clientX < bounds.left || event.clientX > bounds.right || event.clientY < bounds.top || event.clientY > bounds.bottom) refine.close();
+});
 document.querySelector('#refine-close')!.addEventListener('click',() => refine.close());
 document.querySelector('#clear-filters')!.addEventListener('click',() => {
   form.querySelectorAll<HTMLInputElement>('[name="tag"]').forEach(input => input.checked = false);
