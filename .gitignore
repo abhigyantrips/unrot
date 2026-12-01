@@ -27,8 +27,13 @@ pnpm-debug.log*
 .unrot/
 .wrangler/
 .dev.vars*
+!.dev.vars.example
 .env.*
 backups/
 test-results/
 playwright-report/
 worker-configuration.d.ts
+
+# Browser extension build output
+extension/.output/
+extension/.wxt/

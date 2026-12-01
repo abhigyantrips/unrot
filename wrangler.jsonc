@@ -6,7 +6,10 @@
   "account_id": "35a59dddeb2231c65d2324bf4ee74436",
   "main": "@astrojs/cloudflare/entrypoints/server",
   "compatibility_date": "2026-10-01",
-  "compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
+  "compatibility_flags": [
+    "nodejs_compat",
+    "global_fetch_strictly_public"
+  ],
   "assets": {
     "directory": "./dist",
     "binding": "ASSETS"

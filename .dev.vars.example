@@ -1,0 +1,17 @@
+# Copy to .dev.vars for local development (gitignored).
+# In production, set these via `pnpm wrangler secret put <NAME>`.
+
+BETTER_AUTH_SECRET="replace-with-32-plus-char-random-secret"
+BETTER_AUTH_URL="http://127.0.0.1:4321"
+GOOGLE_CLIENT_ID="your-google-oauth-client-id.apps.googleusercontent.com"
+GOOGLE_CLIENT_SECRET="your-google-oauth-client-secret"
+
+# Comma-separated list of Google account emails allowed to log in and edit
+ADMIN_EMAIL="you@example.com"
+
+# Static bearer token configured in the Unrot browser extension
+API_KEY="replace-with-random-api-key"
+
+# Optional Cobalt fallback for media downloads
+COBALT_URL="https://download.abhi.now"
+# COBALT_API_KEY=""
