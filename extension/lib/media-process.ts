@@ -104,18 +104,24 @@ async function processVideo(bytes: ArrayBuffer, mime: string): Promise<Processed
   video.preload = 'auto';
 
   let objectUrl: string | null = null;
-  const src = (() => {
+  const dataUrl = () => `data:${cleanMime};base64,${arrayBufferToBase64(bytes)}`;
+  const primarySrc = (() => {
     try {
       const blob = new Blob([bytes], { type: cleanMime });
-      objectUrl = URL.createObjectURL(blob);
-      return objectUrl;
+      const candidate = URL.createObjectURL(blob);
+      if (candidate.startsWith(`blob:${location.origin}/`)) {
+        objectUrl = candidate;
+        return candidate;
+      }
+      URL.revokeObjectURL(candidate);
+      return dataUrl();
     } catch {
-      return `data:${cleanMime};base64,${arrayBufferToBase64(bytes)}`;
+      return dataUrl();
     }
   })();
 
-  try {
-    await new Promise<void>((resolve, reject) => {
+  const loadVideoSrc = (src: string) =>
+    new Promise<void>((resolve, reject) => {
       const timer = setTimeout(() => reject(new Error('Timed out decoding video metadata.')), 20000);
       video.onloadeddata = () => {
         clearTimeout(timer);
@@ -127,6 +133,14 @@ async function processVideo(bytes: ArrayBuffer, mime: string): Promise<Processed
       };
       video.src = src;
     });
+
+  try {
+    try {
+      await loadVideoSrc(primarySrc);
+    } catch (err) {
+      if (!objectUrl) throw err;
+      await loadVideoSrc(dataUrl());
+    }
 
     const width = video.videoWidth;
     const height = video.videoHeight;

@@ -8,42 +8,84 @@ import {
   SAVE_FORM_STYLES,
 } from '../lib/ui-modal';
 
+const SAVED_BADGE_ICON_URI = `data:image/svg+xml,${encodeURIComponent(
+  '<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#92400e" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m19 21-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2Z"/><path d="m9 10 2 2 4-4"/></svg>',
+)}`;
+
 const PAGE_STYLES = `
-  .unrot-saved-badge {
+  a[data-unrot-saved="1"] {
+    position: relative !important;
+  }
+  a[data-unrot-saved="1"]::after {
+    content: "";
     position: absolute;
     top: 8px;
     left: 8px;
     z-index: 5;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
     width: 28px;
     height: 28px;
     border-radius: 999px;
-    background: rgba(254, 243, 199, 0.94);
-    color: #92400e;
+    background: rgba(254, 243, 199, 0.94) url("${SAVED_BADGE_ICON_URI}") center / 16px 16px no-repeat;
     box-shadow: 0 2px 8px rgba(0, 0, 0, 0.28);
     pointer-events: none;
   }
-  .unrot-action-btn {
+  .unrot-collection-row {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    width: 100%;
+    height: 50px;
+    padding: 0 16px;
+    border: none;
+    background: transparent;
+    color: inherit;
+    font-family: inherit;
+    font-size: 14px;
+    line-height: 20px;
+    font-weight: 400;
+    text-align: left;
+    cursor: pointer;
+    box-sizing: border-box;
+    transition: background 120ms ease;
+  }
+  .unrot-collection-row:hover {
+    background: rgba(0, 0, 0, 0.05);
+  }
+  .unrot-collection-row[data-theme="dark"]:hover {
+    background: rgba(255, 255, 255, 0.08);
+  }
+  .unrot-collection-icon {
+    flex-shrink: 0;
+    width: 32px;
+    height: 32px;
+    border-radius: 6px;
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    width: 40px;
-    height: 40px;
-    border: none;
-    border-radius: 999px;
-    background: transparent;
-    color: inherit;
-    cursor: pointer;
-    padding: 0;
-    transition: opacity 120ms ease, transform 120ms ease, color 120ms ease;
+    background: rgba(180, 83, 9, 0.12);
+    color: #b45309;
   }
-  .unrot-action-btn svg { pointer-events: none; }
-  .unrot-action-btn:hover { opacity: 0.72; }
-  .unrot-action-btn:active { transform: scale(0.92); }
-  .unrot-action-btn[data-saved="true"] {
-    color: #d97706 !important;
+  .unrot-collection-row[data-theme="dark"] .unrot-collection-icon {
+    background: rgba(255, 255, 255, 0.1);
+    color: #f5f5f5;
+  }
+  .unrot-collection-row[data-saved="true"] .unrot-collection-icon {
+    background: #d97706;
+    color: #ffffff;
+  }
+  .unrot-collection-label {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .unrot-collection-sub {
+    font-size: 11px;
+    line-height: 14px;
+    opacity: 0.65;
+    font-weight: 400;
   }
 `;
 
@@ -53,7 +95,8 @@ export default defineContentScript({
   main() {
     let savedByShortcode = new Map<string, SavedSummary>();
     let modalHost: HTMLElement | null = null;
-    let rafPending = false;
+    let scanTimer: number | null = null;
+    let lastHoveredSave: { nativeBtn: HTMLElement; shortcode: string; at: number } | null = null;
 
     const injectPageStyles = () => {
       if (document.getElementById('unrot-ig-styles')) return;
@@ -108,7 +151,7 @@ export default defineContentScript({
       slot.innerHTML = `<div class="unrot-card"><div class="unrot-loading">Loading Instagram post…</div></div>`;
       backdrop.append(slot);
       shadow.append(style, backdrop);
-      document.body.append(host);
+      document.documentElement.append(host);
       modalHost = host;
 
       const onKey = (event: KeyboardEvent) => {
@@ -145,8 +188,14 @@ export default defineContentScript({
 
     const resolveShortcodeForElement = (el: Element): string | null => {
       const fromUrl = extractShortcodeFromUrl(location.href);
-      const scope = el.closest('article, div[role="dialog"]');
+      const scope = el.closest('div[role="dialog"], article');
       if (scope) {
+        if (fromUrl && scope.matches('div[role="dialog"]')) return fromUrl;
+        const timeLink = scope
+          .querySelector<HTMLElement>('a[href*="/p/"] time, a[href*="/reel/"] time, a[href*="/reels/"] time')
+          ?.closest<HTMLAnchorElement>('a');
+        const fromTimeLink = timeLink ? extractShortcodeFromUrl(timeLink.href) : null;
+        if (fromTimeLink) return fromTimeLink;
         const link = scope.querySelector<HTMLAnchorElement>(
           'a[href*="/p/"], a[href*="/reel/"], a[href*="/reels/"]',
         );
@@ -156,98 +205,224 @@ export default defineContentScript({
       return fromUrl;
     };
 
-    const updateButtonAppearance = (btn: HTMLButtonElement, saved: boolean) => {
-      const target = String(saved);
-      // Avoid unnecessary DOM replacement (which would re-trigger MutationObserver and swallow clicks).
-      if (btn.dataset.saved === target && btn.childElementCount > 0) return;
-      btn.dataset.saved = target;
-      btn.title = saved ? 'Saved in Unrot (click to edit)' : 'Save to Unrot';
-      btn.setAttribute('aria-label', btn.title);
-      btn.replaceChildren(saved ? createBookmarkCheckSvg(22) : createBookmarkPlusSvg(22));
+    const trackHoveredSaveButton = (event: Event) => {
+      const target = event.target;
+      if (!(target instanceof Element)) return;
+      const btn = target.closest<HTMLElement>('button, [role="button"]');
+      if (!btn) return;
+      if (!btn.querySelector('svg[aria-label="Save"], svg[aria-label="Remove"]')) return;
+      const shortcode = resolveShortcodeForElement(btn);
+      if (shortcode) {
+        lastHoveredSave = { nativeBtn: btn, shortcode, at: Date.now() };
+      }
     };
 
+    const updateCollectionRow = (row: HTMLButtonElement, shortcode: string) => {
+      const isSaved = savedByShortcode.has(shortcode);
+      row.dataset.shortcode = shortcode;
+      row.dataset.saved = String(isSaved);
+
+      const iconWrap = document.createElement('span');
+      iconWrap.className = 'unrot-collection-icon';
+      iconWrap.append(isSaved ? createBookmarkCheckSvg(18) : createBookmarkPlusSvg(18));
+
+      const labelWrap = document.createElement('span');
+      labelWrap.className = 'unrot-collection-label';
+      const title = document.createElement('span');
+      title.textContent = isSaved ? 'Saved in Unrot' : 'Save to Unrot';
+      labelWrap.append(title);
+      if (isSaved) {
+        const sub = document.createElement('span');
+        sub.className = 'unrot-collection-sub';
+        sub.textContent = 'Edit tags & note';
+        labelWrap.append(sub);
+      }
+
+      row.replaceChildren(iconWrap, labelWrap);
+    };
+
+    const resolveShortcodeNearPopover = (popover: HTMLElement): string | null => {
+      if (lastHoveredSave && Date.now() - lastHoveredSave.at < 15_000) {
+        return lastHoveredSave.shortcode;
+      }
+      const popRect = popover.getBoundingClientRect();
+      if (popRect.width > 0 && popRect.height > 0) {
+        // The popover caret points down toward the Save icon that opened it.
+        const anchorX = popRect.right - 32;
+        const anchorY = popRect.bottom + 16;
+        let bestBtn: HTMLElement | null = null;
+        let bestDist = Infinity;
+        for (const svg of document.querySelectorAll<SVGElement>(
+          'svg[aria-label="Save"], svg[aria-label="Remove"]',
+        )) {
+          const btn = svg.closest<HTMLElement>('button, [role="button"]');
+          if (!btn) continue;
+          const r = svg.getBoundingClientRect();
+          if (r.width === 0 || r.height === 0) continue;
+          const dist = Math.hypot(r.left + r.width / 2 - anchorX, r.top + r.height / 2 - anchorY);
+          if (dist < bestDist) {
+            bestDist = dist;
+            bestBtn = btn;
+          }
+        }
+        if (bestBtn && bestDist < 220) {
+          const code = resolveShortcodeForElement(bestBtn);
+          if (code) return code;
+        }
+      }
+      return extractShortcodeFromUrl(location.href);
+    };
+
+    const isLightColor = (rgb: string): boolean => {
+      const m = /rgba?\(\s*(\d+),\s*(\d+),\s*(\d+)/.exec(rgb);
+      if (!m) return false;
+      return Number(m[1]) + Number(m[2]) + Number(m[3]) > 380;
+    };
+
+    const syncCollectionRowStyle = (
+      row: HTMLButtonElement,
+      scrollBox: HTMLElement,
+      popover: HTMLElement,
+    ) => {
+      const sampleRow = scrollBox.querySelector<HTMLElement>('[role="button"]');
+      const sampleText =
+        sampleRow?.querySelector<HTMLElement>('span[dir="auto"]') ??
+        popover.querySelector<HTMLElement>('h4');
+
+      if (sampleText) {
+        const cs = getComputedStyle(sampleText);
+        row.style.color = cs.color;
+        row.style.fontFamily = cs.fontFamily;
+        row.dataset.theme = isLightColor(cs.color) ? 'dark' : 'light';
+        if (sampleRow && sampleText.tagName !== 'H4') {
+          row.style.fontSize = cs.fontSize;
+          row.style.fontWeight = cs.fontWeight;
+          row.style.lineHeight = cs.lineHeight;
+        }
+      }
+
+      if (!sampleRow) return;
+      const rowRect = sampleRow.getBoundingClientRect();
+      if (rowRect.height >= 36 && rowRect.height <= 80) {
+        row.style.height = `${Math.round(rowRect.height)}px`;
+      }
+
+      const sampleThumb =
+        sampleRow.querySelector<HTMLElement>('[style*="--x-width"]') ??
+        sampleRow.querySelector<HTMLElement>('[style*="background-image"]');
+      const iconEl = row.querySelector<HTMLElement>('.unrot-collection-icon');
+      if (sampleThumb && iconEl) {
+        const thumbRect = sampleThumb.getBoundingClientRect();
+        if (thumbRect.width >= 20 && thumbRect.width <= 48) {
+          iconEl.style.width = `${Math.round(thumbRect.width)}px`;
+          iconEl.style.height = `${Math.round(thumbRect.height)}px`;
+        }
+        const padLeft = Math.round(thumbRect.left - rowRect.left);
+        if (padLeft >= 8 && padLeft <= 32) {
+          row.style.paddingLeft = `${padLeft}px`;
+          row.style.paddingRight = `${padLeft}px`;
+        }
+        if (sampleText) {
+          const textRect = sampleText.getBoundingClientRect();
+          const gap = Math.round(textRect.left - thumbRect.right);
+          if (gap >= 6 && gap <= 28) {
+            row.style.gap = `${gap}px`;
+          }
+        }
+        const thumbBox = sampleThumb.parentElement ?? sampleThumb;
+        const radius = getComputedStyle(thumbBox).borderRadius;
+        if (radius && radius !== '0px') {
+          iconEl.style.borderRadius = radius;
+        }
+      }
+    };
+
+    /**
+     * Injects a "Save to Unrot" row at the top of Instagram's transient Collections hover popover
+     * (works on Home, posts, and modals without touching Instagram's feed DOM or virtualized list).
+     */
+    const injectCollectionsPopover = () => {
+      const addIcons = document.querySelectorAll<SVGElement>('svg[aria-label="Add collection"]');
+      if (!addIcons.length) return;
+
+      for (const addSvg of addIcons) {
+        // Walk up from the "+" icon to the popover card that also contains the <hr> divider.
+        let popover: HTMLElement | null = addSvg.parentElement;
+        for (let depth = 0; depth < 8 && popover; depth++) {
+          if (popover.querySelector('hr')) break;
+          popover = popover.parentElement;
+        }
+        if (!popover || !popover.querySelector('hr')) continue;
+
+        const scrollBox =
+          popover.querySelector<HTMLElement>('div[style*="overflow"]') ??
+          (popover.querySelector('hr')?.nextElementSibling?.firstElementChild as HTMLElement | null);
+        if (!scrollBox) continue;
+
+        const shortcode = resolveShortcodeNearPopover(popover);
+        if (!shortcode) continue;
+
+        injectPageStyles();
+        let row = scrollBox.querySelector<HTMLButtonElement>(':scope > button.unrot-collection-row');
+        if (!row) {
+          row = document.createElement('button');
+          row.type = 'button';
+          row.className = 'unrot-collection-row';
+          row.addEventListener('mousedown', event => event.stopPropagation());
+          row.addEventListener('click', event => {
+            event.preventDefault();
+            event.stopPropagation();
+            const code = row!.dataset.shortcode;
+            if (code) void openSaveModal(code);
+          });
+          // Prepend above Instagram's inner virtualized flex list so we never mutate its items.
+          scrollBox.prepend(row);
+        }
+        if (row.dataset.shortcode !== shortcode || row.dataset.saved !== String(savedByShortcode.has(shortcode))) {
+          updateCollectionRow(row, shortcode);
+        }
+        syncCollectionRowStyle(row, scrollBox, popover);
+      }
+    };
+
+    /**
+     * Marks saved post/reel thumbnail links with a pure `data-unrot-saved` attribute
+     * rendered via CSS ::after—never inserting or removing DOM nodes inside Instagram's tree.
+     */
     const annotateGridLinks = () => {
+      if (location.pathname === '/') return;
       const links = document.querySelectorAll<HTMLAnchorElement>(
         'a[href*="/p/"], a[href*="/reel/"], a[href*="/reels/"]',
       );
       for (const link of links) {
         const shortcode = extractShortcodeFromUrl(link.href);
         if (!shortcode) continue;
-        // Only decorate visual tiles (grid items that contain an image/canvas/video preview)
         const hasThumbnail = Boolean(link.querySelector('img, video'));
-        if (!hasThumbnail) continue;
-
-        const isSaved = savedByShortcode.has(shortcode);
-        const existing = link.querySelector<HTMLElement>(':scope > .unrot-saved-badge');
-        if (isSaved && !existing) {
-          if (getComputedStyle(link).position === 'static') {
-            link.style.position = 'relative';
-          }
-          const badge = document.createElement('span');
-          badge.className = 'unrot-saved-badge';
-          badge.title = 'Saved in Unrot';
-          badge.append(createBookmarkCheckSvg(16));
-          link.append(badge);
-        } else if (!isSaved && existing) {
-          existing.remove();
+        const isSaved = hasThumbnail && savedByShortcode.has(shortcode);
+        if (isSaved) {
+          if (link.dataset.unrotSaved !== '1') link.dataset.unrotSaved = '1';
+        } else if ('unrotSaved' in link.dataset) {
+          delete link.dataset.unrotSaved;
         }
-      }
-    };
-
-    const injectActionButtons = () => {
-      // Instagram's native Save / Remove bookmark icon sits in the action bar of posts, modals, and reels.
-      const saveIcons = document.querySelectorAll<SVGElement>(
-        'svg[aria-label="Save"], svg[aria-label="Remove"]',
-      );
-      for (const svg of saveIcons) {
-        const nativeBtn = svg.closest<HTMLElement>('button, [role="button"]');
-        if (!nativeBtn) continue;
-        const barItem = nativeBtn.parentElement;
-        if (!barItem || !barItem.parentElement) continue;
-
-        const shortcode = resolveShortcodeForElement(nativeBtn);
-        if (!shortcode) continue;
-
-        const isSaved = savedByShortcode.has(shortcode);
-        const container = barItem.parentElement;
-        let unrotBtn = container.querySelector<HTMLButtonElement>(':scope > button.unrot-action-btn');
-
-        if (!unrotBtn) {
-          unrotBtn = document.createElement('button');
-          unrotBtn.type = 'button';
-          unrotBtn.className = 'unrot-action-btn';
-          unrotBtn.dataset.shortcode = shortcode;
-          unrotBtn.addEventListener('click', event => {
-            event.preventDefault();
-            event.stopPropagation();
-            const activeCode = unrotBtn!.dataset.shortcode || resolveShortcodeForElement(unrotBtn!);
-            if (activeCode) void openSaveModal(activeCode);
-          });
-          barItem.insertAdjacentElement('beforebegin', unrotBtn);
-        } else if (unrotBtn.dataset.shortcode !== shortcode) {
-          unrotBtn.dataset.shortcode = shortcode;
-        }
-        updateButtonAppearance(unrotBtn, isSaved);
       }
     };
 
     const scan = () => {
-      rafPending = false;
+      scanTimer = null;
       injectPageStyles();
       annotateGridLinks();
-      injectActionButtons();
+      injectCollectionsPopover();
     };
 
-    const scheduleScan = () => {
-      if (rafPending) return;
-      rafPending = true;
-      requestAnimationFrame(scan);
+    const scheduleScan = (delay = 100) => {
+      if (scanTimer !== null) return;
+      scanTimer = window.setTimeout(scan, delay);
     };
 
     const isOwnMutation = (records: MutationRecord[]) =>
       records.every(record => {
         const target = record.target;
-        if (target instanceof Element && target.closest('.unrot-action-btn, .unrot-saved-badge, #unrot-modal-host')) {
+        if (target instanceof Element && target.closest('.unrot-collection-row, #unrot-modal-host')) {
           return true;
         }
         const nodes = [...record.addedNodes, ...record.removedNodes];
@@ -256,23 +431,22 @@ export default defineContentScript({
           nodes.every(
             node =>
               node instanceof Element &&
-              (node.matches('.unrot-action-btn, .unrot-saved-badge, #unrot-modal-host') ||
-                node.id === 'unrot-ig-styles'),
+              (node.matches('.unrot-collection-row, #unrot-modal-host') || node.id === 'unrot-ig-styles'),
           )
         );
       });
 
     const setSavedList = (posts: SavedSummary[]) => {
       savedByShortcode = new Map(posts.map(p => [p.shortcode, p]));
-      scheduleScan();
+      scheduleScan(0);
     };
 
     // Initial load of saved shortcodes from Unrot instance
     bg.getSaved()
       .then(data => setSavedList(data.posts))
       .catch(() => {
-        // Extension may not be configured yet; still inject Unrot buttons.
-        scheduleScan();
+        // Extension may not be configured yet; still inject Unrot buttons on post/reel views.
+        scheduleScan(0);
       });
 
     // Listen for live updates when posts are saved & respond to popup extraction requests
@@ -298,10 +472,16 @@ export default defineContentScript({
     });
 
     const observer = new MutationObserver(records => {
-      if (!isOwnMutation(records)) scheduleScan();
+      if (isOwnMutation(records)) return;
+      injectCollectionsPopover();
+      scheduleScan(120);
     });
-    observer.observe(document.body, { childList: true, subtree: true });
-    window.addEventListener('popstate', scheduleScan);
-    scheduleScan();
+    if (document.body) {
+      observer.observe(document.body, { childList: true, subtree: true });
+    }
+    document.addEventListener('pointerover', trackHoveredSaveButton, { passive: true, capture: true });
+    document.addEventListener('focusin', trackHoveredSaveButton, { passive: true, capture: true });
+    window.addEventListener('popstate', () => scheduleScan(50));
+    scheduleScan(0);
   },
 });

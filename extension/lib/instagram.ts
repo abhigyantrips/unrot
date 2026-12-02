@@ -37,6 +37,18 @@ function pickBestImageUrl(child: Json): string {
   return '';
 }
 
+function pickBestVideoUrl(child: Json): string {
+  const versions = child.video_versions;
+  if (Array.isArray(versions) && versions.length) {
+    const sorted = [...versions]
+      .filter((v: Json) => typeof v?.url === 'string' && v.url)
+      .sort((a: Json, b: Json) => Number(b.width ?? 0) * Number(b.height ?? 0) - Number(a.width ?? 0) * Number(a.height ?? 0));
+    if (sorted[0]?.url) return String(sorted[0].url);
+  }
+  if (typeof child.video_url === 'string' && child.video_url) return child.video_url;
+  return '';
+}
+
 export function normalizeMedia(node: Json): ExtractedPost | null {
   const code = node.code ?? node.shortcode;
   const identity = node.pk ?? node.id;
@@ -44,11 +56,11 @@ export function normalizeMedia(node: Json): ExtractedPost | null {
   const children = node.carousel_media ?? node.edge_sidecar_to_children?.edges?.map((e: Json) => e.node) ?? [node];
   if (!Array.isArray(children) || !children.length) return null;
   const media: ExtractedMedia[] = children.map((child: Json) => {
-    const video = child.video_versions?.[0]?.url ?? child.video_url;
+    const video = pickBestVideoUrl(child);
     const image = pickBestImageUrl(child);
     const isVideo = Boolean(video || child.is_video || child.media_type === 2);
     return {
-      url: isVideo ? String(video ?? '') : image,
+      url: isVideo ? video : image,
       type: isVideo ? 'video' : 'image',
       width: Number(child.original_width ?? child.dimensions?.width ?? 0),
       height: Number(child.original_height ?? child.dimensions?.height ?? 0),
@@ -174,11 +186,29 @@ function extractFromVisibleDom(shortcode: string, fallbackId: string): Extracted
 }
 
 /**
+ * In Firefox MV2 content scripts, bare `fetch()` executes in the extension's origin
+ * (breaking relative URLs, Origin/Referer, and same-site cookies). `content.fetch()`
+ * executes in the page's origin, and `cloneInto()` avoids Xray CCW errors on `init`.
+ */
+async function pageFetch(url: string, init?: RequestInit): Promise<Response> {
+  const g = globalThis as unknown as {
+    content?: { fetch?: typeof fetch };
+    cloneInto?: <T>(obj: T, targetScope: object) => T;
+  };
+  const useContentFetch = typeof g.content?.fetch === 'function';
+  const fetchFn = useContentFetch ? g.content!.fetch!.bind(g.content) : fetch;
+  const options =
+    init && useContentFetch && typeof g.cloneInto === 'function' ? g.cloneInto(init, window) : init;
+  return fetchFn(url, options);
+}
+
+/**
  * Runs in the instagram.com content script context (same-origin, logged-in session)
  * to extract full post metadata and progressive media URLs for a shortcode.
  */
 export async function fetchInstagramPost(shortcode: string): Promise<ExtractedPost> {
   const csrf = getCsrfToken();
+  const origin = location.origin;
   const headers: Record<string, string> = {
     'X-CSRFToken': csrf,
     'X-IG-App-ID': '936619743392459',
@@ -195,12 +225,12 @@ export async function fetchInstagramPost(shortcode: string): Promise<ExtractedPo
   const mediaId = shortcodeToMediaId(shortcode);
   if (mediaId) {
     try {
-      const response = await fetch(`/api/v1/media/${encodeURIComponent(mediaId)}/info/`, {
+      const response = await pageFetch(`${origin}/api/v1/media/${encodeURIComponent(mediaId)}/info/`, {
         credentials: 'include',
         headers,
       });
       if (response.ok) {
-        const json = await response.json();
+        const json = JSON.parse(await response.text()) as unknown;
         consider(extractDiscoveries(json).find(p => p.shortcode === shortcode || p.id === mediaId));
         if (isCompletePost(best)) return best;
       }
@@ -220,37 +250,39 @@ export async function fetchInstagramPost(shortcode: string): Promise<ExtractedPo
     }
   }
 
-  // 3. Same-origin SSR HTML fetch for the specific post (works reliably even after SPA navigation).
-  try {
-    const response = await fetch(`/p/${encodeURIComponent(shortcode)}/`, {
-      credentials: 'include',
-      headers: { Accept: 'text/html' },
-    });
-    if (response.ok) {
-      const html = await response.text();
-      const doc = new DOMParser().parseFromString(html, 'text/html');
-      for (const script of doc.querySelectorAll('script[type="application/json"]')) {
-        try {
-          const parsed = JSON.parse(script.textContent ?? '');
-          consider(extractDiscoveries(parsed).find(p => p.shortcode === shortcode));
-          if (isCompletePost(best)) return best;
-        } catch {
-          // ignore non-matching blocks
+  // 3. Same-origin SSR HTML fetch for the specific post/reel (works reliably even after SPA navigation).
+  for (const route of ['p', 'reel'] as const) {
+    try {
+      const response = await pageFetch(`${origin}/${route}/${encodeURIComponent(shortcode)}/`, {
+        credentials: 'include',
+        headers: { Accept: 'text/html' },
+      });
+      if (response.ok) {
+        const html = await response.text();
+        const doc = new DOMParser().parseFromString(html, 'text/html');
+        for (const script of doc.querySelectorAll('script[type="application/json"]')) {
+          try {
+            const parsed = JSON.parse(script.textContent ?? '');
+            consider(extractDiscoveries(parsed).find(p => p.shortcode === shortcode));
+            if (isCompletePost(best)) return best;
+          } catch {
+            // ignore non-matching blocks
+          }
         }
       }
+    } catch {
+      // Fall through
     }
-  } catch {
-    // Fall through
   }
 
   // 4. Legacy same-origin JSON endpoint fallback (?__a=1&__d=dis).
   try {
-    const response = await fetch(`/p/${encodeURIComponent(shortcode)}/?__a=1&__d=dis`, {
+    const response = await pageFetch(`${origin}/p/${encodeURIComponent(shortcode)}/?__a=1&__d=dis`, {
       credentials: 'include',
       headers,
     });
     if (response.ok) {
-      const json = await response.json();
+      const json = JSON.parse(await response.text()) as unknown;
       consider(extractDiscoveries(json).find(p => p.shortcode === shortcode));
       if (isCompletePost(best)) return best;
     }
